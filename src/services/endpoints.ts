@@ -222,6 +222,8 @@ export const memberService = {
     access_expires_at?: string | null;
     status?: 'active' | 'inactive' | 'cancelled';
     trainer_id?: string | null;
+    gym_id?: string;
+    joining_date?: string | null;
   }) =>
     api.post('/members/add', data),
   list: (params?: { gym_id?: string }) => api.get('/members/list', { params }),
@@ -250,9 +252,202 @@ export const paymentService = {
   history: () => api.get('/payment/history'),
 };
 
+export interface FitnessProfile {
+  age?: number;
+  gender?: 'Male' | 'Female' | 'Other';
+  height?: string;
+  weight?: string;
+  bmi?: number;
+  body_fat_pct?: string;
+  fitness_goal?: string;
+  activity_level?: string;
+  experience?: 'Beginner' | 'Intermediate' | 'Advanced';
+  medical_conditions?: string;
+  equipment?: string;
+  workout_location?: string;
+  workout_days?: number;
+  workout_duration?: string;
+  lifestyle?: string;
+  sleep_hours?: string;
+  water_intake?: string;
+}
+
+export interface WorkoutExercise {
+  name: string;
+  sets: number;
+  reps: string;
+  rest_seconds: number;
+  tips: string;
+  technique: string;
+}
+
+export interface WorkoutDay {
+  day: string;
+  focus: string;
+  estimated_calories: number;
+  duration_minutes: number;
+  difficulty: string;
+  warm_up: string[];
+  exercises: WorkoutExercise[];
+  cardio: string | null;
+  cool_down: string[];
+  stretching: string[];
+  motivation: string;
+  recovery_tips: string;
+}
+
+export interface StructuredPlan {
+  split_name: string;
+  days: WorkoutDay[];
+}
+
+export interface AIPlanResponse {
+  plan_id: string;
+  member_id: string;
+  goal: string | null;
+  preferences: FitnessProfile | string | null;
+  plan_structured: StructuredPlan | null;
+  workout_plan: string | null;
+  meal_plan: string | null;
+  workout_plan_parsed: Array<{ day: string; routine: string }> | null;
+  meal_plan_parsed: Array<{ day: string; meals: string }> | null;
+  fitness_data: FitnessProfile | null;
+  generated_at: string | null;
+}
+
+export interface PlanHistoryItem {
+  plan_id: string;
+  split_name: string;
+  goal: string | null;
+  generated_at: string | null;
+}
+
 export const aiService = {
-  generatePlan: (data: { member_id: string; goal?: string; preferences?: string }) => api.post('/ai/generate-plan', data),
-  getMemberPlan: (id: number | string) => api.get(`/ai/member-plan/${id}`),
+  generatePlan: (data: {
+    member_id: string;
+    goal?: string;
+    preferences?: string;
+    fitness_profile?: FitnessProfile;
+  }) => api.post<AIPlanResponse>('/ai/generate-plan', data),
+
+  getMemberPlan: (id: number | string) => api.get<AIPlanResponse>(`/ai/member-plan/${id}`),
+
+  getPlanHistory: (id: number | string) => api.get<PlanHistoryItem[]>(`/ai/member-plan/${id}/history`),
+
+  /** Member self-service: own plan + trainer info */
+  getMyPlan: () => api.get<{
+    member: { id: string; name: string; email: string | null; phone: string | null; status: string; created_at: string | null } | null;
+    trainer: { id: string; name: string; email: string; phone: string | null; profile_image_url: string | null } | null;
+    plan: (AIPlanResponse & { plan_id: string }) | null;
+  }>('/ai/my-plan'),
+
+  /** Member self-service: fitness/health metadata */
+  getMyFitnessData: () => api.get<{
+    member_id: string | null;
+    fitness_data: FitnessProfile | null;
+    plan_goal: string | null;
+    plan_preferences: string | null;
+    plan_generated_at: string | null;
+  }>('/ai/my-fitness-data'),
+};
+
+// ── Meal Plan (Nutrition Coach) ───────────────────────────────────────────────
+
+export interface NutritionProfile {
+  age?: number;
+  gender?: string;
+  weight?: string;
+  height?: string;
+  goal?: string;
+  diet_type?: string;
+  allergies?: string;
+  food_preferences?: string;
+  budget?: 'Low' | 'Medium' | 'High';
+  medical_conditions?: string;
+  activity_level?: string;
+  target_calories?: number;
+}
+
+export interface MealItem {
+  name: string;
+  ingredients: string[];
+  preparation: string;
+  calories: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  fiber_g: number;
+  sugar_g: number;
+  sodium_mg: number;
+  serving_size: string;
+  cooking_time_min: number;
+  hydration_reminder: string;
+  fruit_recommendation: string;
+  vegetable_recommendation: string;
+  healthy_fat_source: string;
+  protein_source: string;
+  micronutrients: string[];
+}
+
+export interface MealPlanDay {
+  day: string;
+  meals: {
+    breakfast:     MealItem;
+    morning_snack: MealItem;
+    lunch:         MealItem;
+    evening_snack: MealItem;
+    dinner:        MealItem;
+    bedtime_snack: MealItem;
+  };
+  daily_totals: {
+    calories:       number;
+    protein_g:      number;
+    carbs_g:        number;
+    fat_g:          number;
+    fiber_g:        number;
+    water_intake_ml:number;
+    vitamin_summary: string[];
+    mineral_summary: string[];
+  };
+}
+
+export interface StructuredMealPlan {
+  theme: string;
+  days:  MealPlanDay[];
+  weekly_summary: {
+    avg_calories:          number;
+    avg_protein_g:         number;
+    avg_carbs_g:           number;
+    avg_fat_g:             number;
+    avg_fiber_g:           number;
+    shopping_list:         string[];
+    estimated_grocery_cost:string;
+    meal_prep_tips:        string[];
+  };
+}
+
+export interface MealPlanResponse {
+  plan_id:      string;
+  member_id:    string;
+  meal_plan:    StructuredMealPlan;
+  profile:      NutritionProfile;
+  generated_at: string | null;
+}
+
+export interface MealPlanHistoryItem {
+  plan_id:      string;
+  theme:        string;
+  avg_calories: number;
+  generated_at: string | null;
+}
+
+export const mealPlanService = {
+  generate: (data: { member_id: string; nutrition_profile?: NutritionProfile }) =>
+    api.post<MealPlanResponse>('/meal-plan/generate', data),
+  get: (memberId: string) =>
+    api.get<MealPlanResponse>(`/meal-plan/${memberId}`),
+  getHistory: (memberId: string) =>
+    api.get<MealPlanHistoryItem[]>(`/meal-plan/${memberId}/history`),
 };
 
 export const inquiryService = {

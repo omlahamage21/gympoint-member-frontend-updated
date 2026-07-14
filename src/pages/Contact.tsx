@@ -17,6 +17,11 @@ import { ticketService } from '@/services/endpoints';
 import { getApiErrorMessage } from '@/lib/apiError';
 import { toast } from 'sonner';
 
+// ── Phone validation helpers ──────────────────────────────────────────────────
+const PHONE_RE = /^[0-9]{10}$/;
+const sanitizePhone = (v: string) => v.replace(/\D/g, '').slice(0, 10);
+const isPhoneValid = (v: string) => v === '' || PHONE_RE.test(v);
+
 const faqs = [
   { q: 'What is GymPoint?', a: 'GymPoint is an AI-powered gym management SaaS platform that helps gym owners manage members, generate personalized diet and workout plans, track payments, and grow their business.' },
   { q: 'How does the AI plan generation work?', a: 'Members enter their health stats and our AI generates a personalized 7-day diet plan, workout plan, and supplement suggestions.' },
@@ -43,6 +48,10 @@ export default function Contact() {
     e.preventDefault();
     if (!form.name.trim() || !form.email.trim() || !form.subject.trim() || !form.message.trim()) {
       toast.error('Please fill required fields: Name, Email, Subject and Message.');
+      return;
+    }
+    if (form.phone && !isPhoneValid(form.phone)) {
+      toast.error('Invalid phone number', { description: 'Mobile number must contain exactly 10 digits.' });
       return;
     }
     setSubmitting(true);
@@ -96,7 +105,22 @@ export default function Contact() {
                     </div>
                     <div className="space-y-2">
                       <Label>Phone</Label>
-                      <Input value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} placeholder="+91 98765 43210" className="bg-background" />
+                      <Input
+                        value={form.phone}
+                        onChange={(e) => setForm((f) => ({ ...f, phone: sanitizePhone(e.target.value) }))}
+                        onPaste={(e) => {
+                          e.preventDefault();
+                          const pasted = e.clipboardData.getData('text');
+                          setForm((f) => ({ ...f, phone: sanitizePhone(pasted) }));
+                        }}
+                        maxLength={10}
+                        inputMode="numeric"
+                        placeholder="98xxxxxxxx"
+                        className="bg-background"
+                      />
+                      {form.phone && !isPhoneValid(form.phone) && (
+                        <p className="text-xs text-destructive">Mobile number must contain exactly 10 digits.</p>
+                      )}
                     </div>
                   </div>
                   <div className="space-y-2">
@@ -128,7 +152,7 @@ export default function Contact() {
                     <Label>Message *</Label>
                     <Textarea value={form.message} onChange={(e) => setForm((f) => ({ ...f, message: e.target.value }))} placeholder="Your message…" rows={5} required className="bg-background resize-none" />
                   </div>
-                  <Button type="submit" className="w-full gradient-primary border-0 text-primary-foreground" disabled={submitting}>
+                  <Button type="submit" className="w-full gradient-primary border-0 text-primary-foreground" disabled={submitting || !isPhoneValid(form.phone)}>
                     {submitting ? <><Loader2 className="w-4 h-4 animate-spin mr-2" /> Sending…</> : <><Send className="w-4 h-4 mr-2" /> Send message</>}
                   </Button>
                 </form>

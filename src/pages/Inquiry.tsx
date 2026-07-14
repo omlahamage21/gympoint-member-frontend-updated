@@ -17,6 +17,11 @@ import { getApiErrorMessage } from '@/lib/apiError';
 import { toast } from 'sonner';
 import { Loader2, Send, Sparkles } from 'lucide-react';
 
+// ── Phone validation helpers ──────────────────────────────────────────────────
+const PHONE_RE = /^[0-9]{10}$/;
+const sanitizePhone = (v: string) => v.replace(/\D/g, '').slice(0, 10);
+const isPhoneValid = (v: string) => v === '' || PHONE_RE.test(v);
+
 export default function Inquiry() {
   const revealRef = useScrollReveal();
   const [submitting, setSubmitting] = useState(false);
@@ -47,7 +52,10 @@ export default function Inquiry() {
       toast.error('Please add a bit more detail (at least 10 characters).');
       return;
     }
-
+    if (form.phone && !isPhoneValid(form.phone)) {
+      toast.error('Invalid phone number', { description: 'Mobile number must contain exactly 10 digits.' });
+      return;
+    }
     setSubmitting(true);
     try {
       await inquiryService.publicSubmit({
@@ -109,10 +117,20 @@ export default function Inquiry() {
                       <Label>Phone</Label>
                       <Input
                         value={form.phone}
-                        onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
-                        placeholder="+91 98765 43210"
+                        onChange={(e) => setForm((f) => ({ ...f, phone: sanitizePhone(e.target.value) }))}
+                        onPaste={(e) => {
+                          e.preventDefault();
+                          const pasted = e.clipboardData.getData('text');
+                          setForm((f) => ({ ...f, phone: sanitizePhone(pasted) }));
+                        }}
+                        maxLength={10}
+                        inputMode="numeric"
+                        placeholder="98xxxxxxxx"
                         className="bg-background"
                       />
+                      {form.phone && !isPhoneValid(form.phone) && (
+                        <p className="text-xs text-destructive">Mobile number must contain exactly 10 digits.</p>
+                      )}
                     </div>
                   </div>
 
@@ -170,7 +188,7 @@ export default function Inquiry() {
                   <Button
                     type="submit"
                     className="w-full gradient-primary border-0 text-primary-foreground"
-                    disabled={submitting}
+                    disabled={submitting || !isPhoneValid(form.phone)}
                   >
                     {submitting ? (
                       <>

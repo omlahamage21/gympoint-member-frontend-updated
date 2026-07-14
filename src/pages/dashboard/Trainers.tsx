@@ -33,6 +33,12 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 
+// ── Phone validation helpers ──────────────────────────────────────────────────
+const PHONE_RE = /^[0-9]{10}$/;
+/** Strip non-digits and cap at 10 characters */
+const sanitizePhone = (v: string) => v.replace(/\D/g, '').slice(0, 10);
+const isPhoneValid = (v: string) => v === '' || PHONE_RE.test(v);
+
 type Trainer = {
   id: string;
   name: string;
@@ -271,6 +277,10 @@ export default function Trainers() {
     e.preventDefault();
     if (!otpVerified) {
       toast.error('Verify email OTP first');
+      return;
+    }
+    if (addForm.phone && !PHONE_RE.test(addForm.phone)) {
+      toast.error('Invalid phone number', { description: 'Mobile number must contain exactly 10 digits.' });
       return;
     }
     setSubmitting(true);
@@ -578,7 +588,22 @@ export default function Trainers() {
                   </div>
                   <div>
                     <Label>Phone (optional)</Label>
-                    <Input value={addForm.phone} onChange={(e) => setAddForm((f) => ({ ...f, phone: e.target.value }))} className="mt-1" />
+                    <Input
+                      value={addForm.phone}
+                      onChange={(e) => setAddForm((f) => ({ ...f, phone: sanitizePhone(e.target.value) }))}
+                      onPaste={(e) => {
+                        e.preventDefault();
+                        const pasted = e.clipboardData.getData('text');
+                        setAddForm((f) => ({ ...f, phone: sanitizePhone(pasted) }));
+                      }}
+                      maxLength={10}
+                      inputMode="numeric"
+                      placeholder="98xxxxxxxx"
+                      className="mt-1"
+                    />
+                    {addForm.phone && !isPhoneValid(addForm.phone) && (
+                      <p className="text-xs text-destructive mt-1">Mobile number must contain exactly 10 digits.</p>
+                    )}
                   </div>
                   <div>
                     <Label>Access expiry (optional)</Label>
@@ -690,7 +715,7 @@ export default function Trainers() {
                 <Button type="button" variant="outline" onClick={() => setAddOpen(false)}>
                   Cancel
                 </Button>
-                <Button type="submit" disabled={submitting || !otpVerified} className="gradient-primary border-0 text-primary-foreground">
+                <Button type="submit" disabled={submitting || !otpVerified || !isPhoneValid(addForm.phone)} className="gradient-primary border-0 text-primary-foreground">
                   {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Add trainer'}
                 </Button>
               </div>

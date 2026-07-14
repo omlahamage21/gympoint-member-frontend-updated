@@ -16,6 +16,12 @@ import leafletIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import leafletIcon from 'leaflet/dist/images/marker-icon.png';
 import leafletShadow from 'leaflet/dist/images/marker-shadow.png';
 
+// ── Phone validation helpers ──────────────────────────────────────────────────
+const PHONE_RE = /^[0-9]{10}$/;
+/** Strip non-digits and cap at 10 characters */
+const sanitizePhone = (v: string) => v.replace(/\D/g, '').slice(0, 10);
+const isPhoneValid = (v: string) => v === '' || PHONE_RE.test(v);
+
 export default function Onboarding() {
   const [form, setForm] = useState({
     role: 'gym_admin' as 'gym_admin' | 'trainer' | 'member',
@@ -182,6 +188,10 @@ export default function Onboarding() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (form.phone && !isPhoneValid(form.phone)) {
+      toast.error('Invalid phone number', { description: 'Mobile number must contain exactly 10 digits.' });
+      return;
+    }
     setLoading(true);
     try {
       const res = await authService.completeOnboarding({
@@ -315,12 +325,21 @@ export default function Onboarding() {
             <div className="space-y-2">
               <Label>Phone (optional)</Label>
               <Input
-                placeholder="+91 98xxxxxxx"
+                placeholder="98xxxxxxxx"
                 value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                onChange={(e) => setForm({ ...form, phone: sanitizePhone(e.target.value) })}
+                onPaste={(e) => {
+                  e.preventDefault();
+                  const pasted = e.clipboardData.getData('text');
+                  setForm({ ...form, phone: sanitizePhone(pasted) });
+                }}
+                maxLength={10}
+                inputMode="numeric"
                 className="bg-card"
-                inputMode="tel"
               />
+              {form.phone && !isPhoneValid(form.phone) && (
+                <p className="text-xs text-destructive">Mobile number must contain exactly 10 digits.</p>
+              )}
             </div>
 
             {form.role === 'gym_admin' && (
@@ -452,6 +471,7 @@ export default function Onboarding() {
               className="w-full gradient-primary border-0 text-primary-foreground h-12 text-base shadow-lg"
               disabled={
                 loading ||
+                !isPhoneValid(form.phone) ||
                 (form.role === 'gym_admin' && !form.gym_name?.trim()) ||
                 ((form.role === 'trainer' || form.role === 'member') && (!form.gym_id || form.gym_id === '__none'))
               }

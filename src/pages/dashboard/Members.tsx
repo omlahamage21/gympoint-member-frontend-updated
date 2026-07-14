@@ -35,6 +35,12 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 
+// ── Phone validation helpers ──────────────────────────────────────────────────
+const PHONE_RE = /^[0-9]{10}$/;
+/** Strip non-digits and cap at 10 characters */
+const sanitizePhone = (v: string) => v.replace(/\D/g, '').slice(0, 10);
+const isPhoneValid = (v: string) => v === '' || PHONE_RE.test(v);
+
 type Member = {
   id: string;
   name: string;
@@ -69,6 +75,7 @@ export default function Members() {
   const [submitting, setSubmitting] = useState(false);
   const [addTrainerId, setAddTrainerId] = useState<'unassigned' | string>('unassigned');
   const [addExpiresAt, setAddExpiresAt] = useState('');
+  const [addJoiningDate, setAddJoiningDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [sendCredentialsEmail, setSendCredentialsEmail] = useState(true);
   const [createLoginAccount, setCreateLoginAccount] = useState(true);
 
@@ -303,6 +310,19 @@ export default function Members() {
         toast.error('Generate password', { description: 'Please generate a password before creating the account.' });
         return;
       }
+      // Frontend joining_date validation
+      if (addJoiningDate) {
+        const todayStr = new Date().toISOString().slice(0, 10);
+        if (addJoiningDate < todayStr) {
+          toast.error('Invalid joining date', { description: 'Joining date cannot be in the past.' });
+          return;
+        }
+      }
+      // Phone validation
+      if (form.phone && !PHONE_RE.test(form.phone)) {
+        toast.error('Invalid phone number', { description: 'Mobile number must contain exactly 10 digits.' });
+        return;
+      }
       await memberService.add({
         name: form.name,
         email: creatingLogin ? email : undefined,
@@ -312,6 +332,7 @@ export default function Members() {
         access_expires_at: creatingLogin && addExpiresAt ? new Date(addExpiresAt).toISOString() : null,
         status: form.status,
         trainer_id: canAssignTrainer ? (addTrainerId === 'unassigned' ? null : addTrainerId) : undefined,
+        joining_date: addJoiningDate || undefined,
         ...(isMaster ? { gym_id: selectedGymId || undefined } : {}),
       });
       toast.success('Member added', {
@@ -327,6 +348,7 @@ export default function Members() {
       setOtpSent(false);
       setGeneratedPassword('');
       setAddExpiresAt('');
+      setAddJoiningDate(new Date().toISOString().slice(0, 10));
       setSendCredentialsEmail(true);
       setCreateLoginAccount(true);
       load();
@@ -341,6 +363,10 @@ export default function Members() {
   const handleEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing) return;
+    if (form.phone && !PHONE_RE.test(form.phone)) {
+      toast.error('Invalid phone number', { description: 'Mobile number must contain exactly 10 digits.' });
+      return;
+    }
     setSubmitting(true);
     try {
       await memberService.update(editing.id, { name: form.name, email: form.email || undefined, phone: form.phone || undefined, status: form.status });
@@ -659,8 +685,34 @@ export default function Members() {
                   <Input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} required className="mt-1" />
                 </div>
                 <div>
+                  <Label>Joining date</Label>
+                  <Input
+                    type="date"
+                    value={addJoiningDate}
+                    min={new Date().toISOString().slice(0, 10)}
+                    onChange={(e) => setAddJoiningDate(e.target.value)}
+                    className="mt-1 bg-background"
+                    required
+                  />
+                  <p className="text-xs text-muted-foreground mt-1">Cannot be in the past.</p>
+                </div>
+                <div>
                   <Label>Phone (optional)</Label>
-                  <Input value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} className="mt-1" />
+                  <Input
+                    inputMode="numeric"
+                    value={form.phone}
+                    maxLength={10}
+                    onChange={(e) => setForm((f) => ({ ...f, phone: sanitizePhone(e.target.value) }))}
+                    onPaste={(e) => {
+                      e.preventDefault();
+                      setForm((f) => ({ ...f, phone: sanitizePhone(e.clipboardData.getData('text')) }));
+                    }}
+                    placeholder="10-digit mobile number"
+                    className="mt-1"
+                  />
+                  {form.phone !== '' && !isPhoneValid(form.phone) && (
+                    <p className="text-xs text-destructive mt-1">Mobile number must contain exactly 10 digits.</p>
+                  )}
                 </div>
                 <div>
                   <Label>Status</Label>
@@ -880,7 +932,7 @@ export default function Members() {
             <DialogFooter>
               <div className="px-6 py-4 border-t border-border bg-muted/20 w-full flex items-center justify-end gap-2">
                 <Button type="button" variant="outline" onClick={() => setAddOpen(false)}>Cancel</Button>
-                <Button type="submit" disabled={submitting} className="gradient-primary border-0 text-primary-foreground">
+                <Button type="submit" disabled={submitting || (form.phone !== '' && !isPhoneValid(form.phone))} className="gradient-primary border-0 text-primary-foreground">
                   {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Add member'}
                 </Button>
               </div>
@@ -1033,7 +1085,21 @@ export default function Members() {
                 </div>
                 <div>
                   <Label>Phone (optional)</Label>
-                  <Input value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} className="mt-1" />
+                  <Input
+                    inputMode="numeric"
+                    value={form.phone}
+                    maxLength={10}
+                    onChange={(e) => setForm((f) => ({ ...f, phone: sanitizePhone(e.target.value) }))}
+                    onPaste={(e) => {
+                      e.preventDefault();
+                      setForm((f) => ({ ...f, phone: sanitizePhone(e.clipboardData.getData('text')) }));
+                    }}
+                    placeholder="10-digit mobile number"
+                    className="mt-1"
+                  />
+                  {form.phone !== '' && !isPhoneValid(form.phone) && (
+                    <p className="text-xs text-destructive mt-1">Mobile number must contain exactly 10 digits.</p>
+                  )}
                 </div>
                 <div className="sm:col-span-2">
                   <Label>Status</Label>
@@ -1070,7 +1136,7 @@ export default function Members() {
             </div>
             <DialogFooter className="shrink-0 border-t border-border bg-muted/20 px-6 py-4">
               <Button type="button" variant="outline" onClick={() => setEditOpen(false)}>Cancel</Button>
-              <Button type="submit" disabled={submitting} className="gradient-primary border-0 text-primary-foreground">
+              <Button type="submit" disabled={submitting || (form.phone !== '' && !isPhoneValid(form.phone))} className="gradient-primary border-0 text-primary-foreground">
                 {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save changes'}
               </Button>
             </DialogFooter>

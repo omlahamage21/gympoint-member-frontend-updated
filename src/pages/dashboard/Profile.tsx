@@ -50,6 +50,12 @@ const roleLabels: Record<string, string> = {
   member: 'Member',
 };
 
+// ── Phone validation helpers ──────────────────────────────────────────────────
+const PHONE_RE = /^[0-9]{10}$/;
+/** Strip non-digits and cap at 10 characters */
+const sanitizePhone = (v: string) => v.replace(/\D/g, '').slice(0, 10);
+const isPhoneValid = (v: string) => v === '' || PHONE_RE.test(v);
+
 export default function Profile() {
   const { user, updateUser } = useAuth();
   const { toast } = useToast();
@@ -119,6 +125,10 @@ export default function Profile() {
     const trimmed = name.trim();
     if (!trimmed) {
       toast({ title: 'Validation', description: 'Name is required', variant: 'destructive' });
+      return;
+    }
+    if (phone && !isPhoneValid(phone)) {
+      toast({ title: 'Invalid phone number', description: 'Mobile number must contain exactly 10 digits.', variant: 'destructive' });
       return;
     }
     setSaving(true);
@@ -346,10 +356,21 @@ export default function Profile() {
                 <Label htmlFor="profile-phone">Phone</Label>
                 <Input
                   id="profile-phone"
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+91 6390420225"
+                  onChange={(e) => setPhone(sanitizePhone(e.target.value))}
+                  onPaste={(e) => {
+                    e.preventDefault();
+                    const pasted = e.clipboardData.getData('text');
+                    setPhone(sanitizePhone(pasted));
+                  }}
+                  placeholder="98xxxxxxxx"
                 />
+                {phone && !isPhoneValid(phone) && (
+                  <p className="text-xs text-destructive">Mobile number must contain exactly 10 digits.</p>
+                )}
               </div>
             </div>
             <div className="space-y-2">
@@ -430,7 +451,7 @@ export default function Profile() {
             </div>
             <Button
               onClick={handleSaveProfile}
-              disabled={saving}
+              disabled={saving || !isPhoneValid(phone)}
               className="gradient-primary border-0 text-primary-foreground"
             >
               {saving ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}

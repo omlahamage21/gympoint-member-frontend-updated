@@ -18,6 +18,11 @@ import { salesService } from '@/services/endpoints';
 import { getApiErrorMessage } from '@/lib/apiError';
 import { toast } from 'sonner';
 
+// ── Phone validation helpers ──────────────────────────────────────────────────
+const PHONE_RE = /^[0-9]{10}$/;
+const sanitizePhone = (v: string) => v.replace(/\D/g, '').slice(0, 10);
+const isPhoneValid = (v: string) => v === '' || PHONE_RE.test(v);
+
 function toDatetimeLocalValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -46,6 +51,10 @@ export default function PricingContact() {
     e.preventDefault();
     if (!form.name.trim() || !form.email.trim()) {
       toast.error('Please fill the required fields: Name and Email.');
+      return;
+    }
+    if (form.phone && !isPhoneValid(form.phone)) {
+      toast.error('Invalid phone number', { description: 'Mobile number must contain exactly 10 digits.' });
       return;
     }
     setSubmitting(true);
@@ -151,10 +160,20 @@ export default function PricingContact() {
                       <Label>Phone</Label>
                       <Input
                         value={form.phone}
-                        onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
-                        placeholder="+91 98765 43210"
+                        onChange={(e) => setForm((f) => ({ ...f, phone: sanitizePhone(e.target.value) }))}
+                        onPaste={(e) => {
+                          e.preventDefault();
+                          const pasted = e.clipboardData.getData('text');
+                          setForm((f) => ({ ...f, phone: sanitizePhone(pasted) }));
+                        }}
+                        maxLength={10}
+                        inputMode="numeric"
+                        placeholder="98xxxxxxxx"
                         className="bg-background"
                       />
+                      {form.phone && !isPhoneValid(form.phone) && (
+                        <p className="text-xs text-destructive">Mobile number must contain exactly 10 digits.</p>
+                      )}
                     </div>
                   </div>
 
@@ -216,7 +235,7 @@ export default function PricingContact() {
                     />
                   </div>
 
-                  <Button type="submit" className="w-full gradient-primary border-0 text-primary-foreground" disabled={submitting}>
+                  <Button type="submit" className="w-full gradient-primary border-0 text-primary-foreground" disabled={submitting || !isPhoneValid(form.phone)}>
                     {submitting ? <><Loader2 className="w-4 h-4 animate-spin mr-2" /> Submitting…</> : <><Send className="w-4 h-4 mr-2" /> Request meeting</>}
                   </Button>
                   <p className="text-xs text-muted-foreground">

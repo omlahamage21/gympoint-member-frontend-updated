@@ -19,6 +19,12 @@ import leafletShadow from 'leaflet/dist/images/marker-shadow.png';
 const PASSWORD_MIN_LENGTH = 8;
 const EMAIL_DEBOUNCE_MS = 500;
 
+// ── Phone validation helpers ──────────────────────────────────────────────────
+const PHONE_RE = /^[0-9]{10}$/;
+/** Strip non-digits and cap at 10 characters */
+const sanitizePhone = (v: string) => v.replace(/\D/g, '').slice(0, 10);
+const isPhoneValid = (v: string) => v === '' || PHONE_RE.test(v);
+
 type EmailCheckStatus = 'idle' | 'checking' | 'available' | 'taken';
 
 function getPasswordChecks(password: string) {
@@ -308,6 +314,11 @@ export default function Register() {
     }
 
 
+    if (form.phone && !isPhoneValid(form.phone)) {
+      toast.error('Invalid phone number', { description: 'Mobile number must contain exactly 10 digits.' });
+      return;
+    }
+
     if (showGymDropdown && !form.gym_id) {
       toast.error('Select a gym', { description: 'Please choose the gym you are associated with.' });
       return;
@@ -587,13 +598,22 @@ export default function Register() {
               <Label>Mobile number</Label>
               <Input
                 type="tel"
-                inputMode="tel"
+                inputMode="numeric"
                 autoComplete="tel"
-                placeholder="+91 98xxxxxxx"
+                placeholder="98xxxxxxxx"
                 value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                onChange={(e) => setForm({ ...form, phone: sanitizePhone(e.target.value) })}
+                onPaste={(e) => {
+                  e.preventDefault();
+                  const pasted = e.clipboardData.getData('text');
+                  setForm({ ...form, phone: sanitizePhone(pasted) });
+                }}
+                maxLength={10}
                 className="bg-card"
               />
+              {form.phone && !isPhoneValid(form.phone) && (
+                <p className="text-xs text-destructive">Mobile number must contain exactly 10 digits.</p>
+              )}
               <p className="text-xs text-muted-foreground">Optional. Used for account recovery and gym communication.</p>
             </motion.div>
 
@@ -985,7 +1005,7 @@ export default function Register() {
               <Button
                 type="submit"
                 className="w-full gradient-primary border-0 text-primary-foreground h-12 text-base shadow-lg hover:shadow-neon transition-all duration-300"
-                disabled={loading || !otpVerified || !passwordsMatch || emailCheckStatus === 'taken' || emailCheckStatus === 'checking'}
+                disabled={loading || !otpVerified || !passwordsMatch || emailCheckStatus === 'taken' || emailCheckStatus === 'checking' || !isPhoneValid(form.phone)}
               >
                 {loading ? <span className="flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" />Creating...</span> : <span className="flex items-center gap-2">Create Account <ArrowRight className="w-4 h-4" /></span>}
               </Button>
