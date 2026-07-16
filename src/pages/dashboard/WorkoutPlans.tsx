@@ -5,10 +5,13 @@ import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import {
   Dumbbell, Clock, Flame, ChevronRight, Play, CheckCircle2,
-  Loader2, Brain, RefreshCw, Wind, Zap, Target,
+  Loader2, Brain, RefreshCw, Wind, Zap, Target, User, Info,
 } from 'lucide-react';
 import { aiService, type WorkoutDay } from '@/services/endpoints';
 import { toast } from 'sonner';
+import { exportToPdf } from '@/lib/exportUtils';
+import FitnessProfileForm from '@/components/ai/FitnessProfileForm';
+import type { FitnessProfile } from '@/services/endpoints';
 
 const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DAY_SHORT_MAP: Record<string, string> = {
@@ -23,22 +26,59 @@ const DIFF_COLOR: Record<string, string> = {
   Intermediate:'bg-amber-100 text-amber-700',Challenging:'bg-orange-100 text-orange-700',Advanced:'bg-rose-100 text-rose-700',
 };
 
+// ── Trainer-assigned banner ───────────────────────────────────────────────────
+function TrainerBanner({ trainerName }: { trainerName: string }) {
+  return (
+    <div className="mb-6 flex items-start gap-3 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 dark:border-blue-800 dark:bg-blue-950/40">
+      <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" aria-hidden="true" />
+      <p className="text-sm text-blue-700 dark:text-blue-300">
+        Workout plan assigned by your trainer
+        {trainerName ? <strong> ({trainerName})</strong> : ''}.{' '}
+        AI plan generation is unavailable while you are assigned to a trainer.
+      </p>
+    </div>
+  );
+}
+
 export default function WorkoutPlans() {
-  const [days, setDays] = useState<WorkoutDay[]>([]);
-  const [splitName, setSplitName] = useState('');
-  const [goal, setGoal] = useState<string | null>(null);
-  const [generatedAt, setGeneratedAt] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [noPlan, setNoPlan] = useState(false);
-  const [selectedDay, setSelectedDay] = useState('');
+  const [days, setDays]                     = useState<WorkoutDay[]>([]);
+  const [splitName, setSplitName]           = useState('');
+  const [goal, setGoal]                     = useState<string | null>(null);
+  const [generatedAt, setGeneratedAt]       = useState<string | null>(null);
+  const [loading, setLoading]               = useState(true);
+  const [noPlan, setNoPlan]                 = useState(false);
+  const [generating, setGenerating]         = useState(false);
+  const [selectedDay, setSelectedDay]       = useState('');
   const [completedExercises, setCompletedExercises] = useState<Set<string>>(new Set());
+  const [showProfile, setShowProfile]       = useState(false);
+  const [fitnessProfile, setFitnessProfile] = useState<FitnessProfile>({});
+  const [memberId, setMemberId]             = useState<string | null>(null);
+  const [memberName, setMemberName]         = useState<string | null>(null);
+
+  // trainer_id — null means no trainer, non-null means a trainer is assigned
+  const [trainerName, setTrainerName]       = useState<string | null>(null);
+  const hasTrainer = trainerName !== null;
 
   const load = async () => {
     setLoading(true); setNoPlan(false);
     try {
       const res = await aiService.getMyPlan();
-      const plan = res.data?.plan;
+      const { member, trainer, plan } = res.data ?? {};
+
+      // Store member info
+      if (member) {
+        setMemberId(member.id);
+        setMemberName(member.name);
+      }
+
+      // Determine trainer assignment — trainer object present ⇒ trainer is assigned
+      setTrainerName(trainer?.name ?? null);
+
+      // Store fitness data from plan if available
+      if (plan?.fitness_data) setFitnessProfile(plan.fitness_data);
+
       if (!plan) { setNoPlan(true); return; }
+
       const structured = plan.plan_structured;
       if (structured?.days && structured.days.length > 0) {
         setDays(structured.days);
@@ -86,6 +126,58 @@ export default function WorkoutPlans() {
     setCompletedExercises((prev) => { const n = new Set(prev); n.has(key) ? n.delete(key) : n.add(key); return n; });
   };
 
+  // Generate / Regenerate — only available when no trainer is assigned
+  const handleGenerate = async () => {
+    if (!memberId) { toast.error('Member ID not found. Please refresh.'); return; }
+    if (hasTrainer) return; // guard: should never reach here via UI
+    setGenerating(true);
+    try {
+      const res = await aiService.generatePlan({ member_id: memberId, fitness_profile: fitnessProfile });
+      const plan = res.data;
+      const structured = plan?.plan_structured;
+      if (structured?.days && structured.days.length > 0) {
+        setDays(structured.days);
+        setSplitName(structured.split_name || '');
+        setGoal(plan.goal ?? null);
+        setGeneratedAt(plan.generated_at ?? null);
+        setCompletedExercises(new Set());
+        setNoPlan(false);
+        const todayShort2 = DAY_SHORT[new Date().getDay()];
+        const todayEntry = structured.days.find((d) => (DAY_SHORT_MAP[d.day] || d.day.slice(0,3)) === todayShort2);
+        setSelectedDay(todayEntry ? todayEntry.day : structured.days[0].day);
+      }
+      toast.success('AI plan generated!', { description: `Split: ${structured?.split_name || 'Custom'}` });
+    } catch (err: unknown) {
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ?? 'Unknown error';
+      toast.error('Failed to generate plan', { description: detail });
+    } finally { setGenerating(false); }
+  };
+
+  const handleExport = () => {
+    if (!days.length) { toast.error('No plan to export.'); return; }
+    const rows = days.flatMap((d) => [
+      { day: d.day, section: 'Focus', detail: d.focus },
+      ...(d.exercises || []).map((e) => ({
+        day: d.day, section: e.name, detail: `${e.sets}×${e.reps} | ${e.rest_seconds}s rest | ${e.tips || ''}`,
+      })),
+      { day: d.day, section: 'Cardio', detail: d.cardio || 'None' },
+      { day: d.day, section: 'Recovery', detail: d.recovery_tips || '' },
+    ]);
+    exportToPdf(rows, [
+      { header: 'Day',     key: 'day'     },
+      { header: 'Section', key: 'section' },
+      { header: 'Details', key: 'detail'  },
+    ], {
+      title: `Workout Plan — ${splitName || 'My Plan'}`,
+      subtitle: `Member: ${memberName || 'Me'} • Goal: ${goal || 'General Fitness'}`,
+      generatedAt: generatedAt ? new Date(generatedAt) : new Date(),
+      footer: `GymPoint${hasTrainer ? ' — Trainer-Assigned Plan' : ' AI Personal Trainer'} — ${memberName || 'Me'}`,
+    }, `Workout_Plan_${(memberName || 'Member').replace(/\s+/g, '_')}`);
+    toast.success('PDF exported!');
+  };
+
+  const hasPlan = !loading && days.length > 0;
+
   return (
     <DashboardLayout>
       <div className="flex items-center justify-between mb-6">
@@ -93,23 +185,118 @@ export default function WorkoutPlans() {
           <div className="flex items-center gap-3">
             <h2 className="font-display text-2xl font-bold text-foreground">My Workout Plan</h2>
             {splitName && <Badge className="gradient-primary border-0 text-primary-foreground">{splitName}</Badge>}
+            {hasTrainer && (
+              <Badge variant="outline" className="flex items-center gap-1 border-blue-200 text-blue-600">
+                <User className="w-3 h-3" />Trainer
+              </Badge>
+            )}
           </div>
-          <p className="text-muted-foreground text-sm">{goal ? `Goal: ${goal}` : 'Your personalised AI training program'}</p>
+          <p className="text-muted-foreground text-sm">
+            {goal ? `Goal: ${goal}` : 'Your personalised training program'}
+          </p>
         </div>
-        <Button variant="outline" size="sm" onClick={load} disabled={loading}>
-          <RefreshCw className={`w-4 h-4 mr-2 ${loading ? 'animate-spin' : ''}`} />Refresh
-        </Button>
+
+        {/* Action buttons */}
+        <div className="flex items-center gap-2">
+          {/* Fitness Profile toggle — only available without a trainer */}
+          {!hasTrainer && !loading && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowProfile((v) => !v)}
+            >
+              <User className="w-4 h-4 mr-2" />Profile
+            </Button>
+          )}
+
+          {/* Export PDF — available for all */}
+          {hasPlan && (
+            <Button variant="outline" size="sm" onClick={handleExport}>
+              Export PDF
+            </Button>
+          )}
+
+          {/* Refresh */}
+          <Button variant="outline" size="sm" onClick={load} disabled={loading}>
+            <RefreshCw className={`w-4 h-4 mr-2 ${loading ? 'animate-spin' : ''}`} />Refresh
+          </Button>
+
+          {/* Generate / Regenerate — ONLY shown when no trainer assigned */}
+          {!hasTrainer && (
+            <Button
+              size="sm"
+              className="gradient-primary border-0 text-primary-foreground"
+              onClick={handleGenerate}
+              disabled={generating || loading}
+            >
+              {generating
+                ? <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                : <Brain className="w-4 h-4 mr-2" />}
+              {hasPlan ? 'Regenerate' : 'Generate Plan'}
+            </Button>
+          )}
+        </div>
       </div>
 
-      {loading && <div className="flex items-center gap-2 text-muted-foreground py-12"><Loader2 className="w-5 h-5 animate-spin" />Loading your workout plan…</div>}
-      {!loading && noPlan && (
-        <div className="flex flex-col items-center gap-4 py-16 text-center">
-          <div className="w-16 h-16 rounded-2xl gradient-primary flex items-center justify-center"><Brain className="w-8 h-8 text-primary-foreground" /></div>
-          <p className="font-medium text-lg text-foreground">No workout plan yet</p>
-          <p className="text-sm text-muted-foreground max-w-xs">Ask your gym admin or trainer to generate an AI plan for you.</p>
+      {/* ── Trainer-assigned banner ─────────────────────────────────────── */}
+      {hasTrainer && <TrainerBanner trainerName={trainerName!} />}
+
+      {/* ── Fitness Profile form (no-trainer members only) ──────────────── */}
+      {showProfile && !hasTrainer && (
+        <div className="mb-6">
+          <FitnessProfileForm
+            profile={fitnessProfile}
+            onChange={setFitnessProfile}
+            onClose={() => setShowProfile(false)}
+          />
         </div>
       )}
 
+      {/* ── Loading state ───────────────────────────────────────────────── */}
+      {loading && (
+        <div className="flex items-center gap-2 text-muted-foreground py-12">
+          <Loader2 className="w-5 h-5 animate-spin" />Loading your workout plan…
+        </div>
+      )}
+
+      {/* ── No plan — different messaging per case ──────────────────────── */}
+      {!loading && noPlan && (
+        <div className="flex flex-col items-center gap-4 py-16 text-center">
+          <div className="w-16 h-16 rounded-2xl gradient-primary flex items-center justify-center">
+            <Brain className="w-8 h-8 text-primary-foreground" />
+          </div>
+          <p className="font-medium text-lg text-foreground">No workout plan yet</p>
+          {hasTrainer ? (
+            <p className="text-sm text-muted-foreground max-w-xs">
+              Your trainer <strong>{trainerName}</strong> hasn't assigned a workout plan yet. Check back later.
+            </p>
+          ) : (
+            <>
+              <p className="text-sm text-muted-foreground max-w-xs">
+                Set up your fitness profile for a personalised plan, then click Generate.
+              </p>
+              <div className="flex gap-3">
+                <Button variant="outline" size="sm" onClick={() => setShowProfile(true)}>
+                  <User className="w-4 h-4 mr-2" />Setup Profile
+                </Button>
+                <Button
+                  size="sm"
+                  className="gradient-primary border-0 text-primary-foreground"
+                  onClick={handleGenerate}
+                  disabled={generating}
+                >
+                  {generating
+                    ? <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    : <Brain className="w-4 h-4 mr-2" />}
+                  Generate Plan
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ── Plan content ────────────────────────────────────────────────── */}
       {!loading && !noPlan && days.length > 0 && (
         <>
           {/* Day selector strip */}
@@ -235,11 +422,12 @@ export default function WorkoutPlans() {
                 <h4 className="font-display font-semibold text-foreground mb-3 flex items-center gap-2"><Target className="w-4 h-4 text-primary" />This Week</h4>
                 <div className="space-y-2.5 text-sm">
                   {[
-                    { label: 'Training Days', value: `${days.length} days` },
+                    { label: 'Training Days',    value: `${days.length} days` },
                     { label: "Today's Progress", value: `${completedCount}/${totalCount} exercises` },
-                    { label: 'Split', value: splitName || '—' },
-                    { label: 'Goal', value: goal || '—' },
-                    { label: 'Generated', value: generatedAt ? new Date(generatedAt).toLocaleDateString('en-IN', { dateStyle: 'medium' }) : '—' },
+                    { label: 'Split',            value: splitName || '—' },
+                    { label: 'Goal',             value: goal || '—' },
+                    { label: hasTrainer ? 'Assigned by' : 'Generated',
+                      value: hasTrainer ? (trainerName || 'Trainer') : (generatedAt ? new Date(generatedAt).toLocaleDateString('en-IN', { dateStyle: 'medium' }) : '—') },
                   ].map((s) => (
                     <div key={s.label} className="flex justify-between items-center">
                       <span className="text-muted-foreground">{s.label}</span>

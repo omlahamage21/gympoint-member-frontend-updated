@@ -5,9 +5,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import {
   Brain, RefreshCw, Download, Loader2, AlertCircle, ChevronDown, ChevronUp,
   Flame, Clock, Dumbbell, Zap, Heart, Wind, Sparkles, Target, Trophy,
-  User, Activity, History, Calendar, Play,
+  User, Activity, History, Calendar, Play, Info,
 } from 'lucide-react';
 import { memberService, aiService, type AIPlanResponse, type StructuredPlan, type WorkoutDay, type FitnessProfile } from '@/services/endpoints';
+import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
 import { exportToPdf } from '@/lib/exportUtils';
 import FitnessProfileForm from '@/components/ai/FitnessProfileForm';
@@ -298,6 +299,20 @@ function DayCard({ day, index, isExpanded, onToggle }: {
   );
 }
 
+// ── Trainer-assigned banner (member only) ────────────────────────────────────
+function TrainerBanner({ trainerName }: { trainerName: string }) {
+  return (
+    <div className="mb-6 flex items-start gap-3 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 dark:border-blue-800 dark:bg-blue-950/40">
+      <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" aria-hidden="true" />
+      <p className="text-sm text-blue-700 dark:text-blue-300">
+        Workout plan assigned by your trainer
+        {trainerName ? <strong> ({trainerName})</strong> : ''}.{' '}
+        AI plan generation is unavailable while you are assigned to a trainer.
+      </p>
+    </div>
+  );
+}
+
 // ── Generating Overlay ────────────────────────────────────────────────────────
 function GeneratingOverlay() {
   const [msgIndex, setMsgIndex] = useState(0);
@@ -336,12 +351,12 @@ function GeneratingOverlay() {
 // ── Main Component ────────────────────────────────────────────────────────────
 export default function AIPlans() {
   const [searchParams] = useSearchParams();
+  const { user } = useAuth();
+  const isMember = user?.role === 'member';
 
-  const [members, setMembers]               = useState<MemberListItem[]>([]);
-  const [selectedId, setSelectedId]         = useState('');
+  // ── Shared state ─────────────────────────────────────────────────────────
   const [planData, setPlanData]             = useState<AIPlanResponse | null>(null);
   const [history, setHistory]               = useState<Array<{ plan_id: string; split_name: string; goal: string | null; generated_at: string | null }>>([]);
-  const [loadingMembers, setLoadingMembers] = useState(true);
   const [loadingPlan, setLoadingPlan]       = useState(false);
   const [generating, setGenerating]         = useState(false);
   const [expandedDays, setExpandedDays]     = useState<Set<number>>(new Set([0]));
@@ -350,7 +365,37 @@ export default function AIPlans() {
   const [fitnessProfile, setFitnessProfile] = useState<FitnessProfile>({});
   const planRef = useRef<HTMLDivElement>(null);
 
+  // ── Member-only state ─────────────────────────────────────────────────────
+  const [memberName, setMemberName]   = useState<string | null>(null);
+  const [memberId, setMemberId]       = useState<string | null>(null);
+  const [trainerName, setTrainerName] = useState<string | null>(null);
+  const hasTrainer = trainerName !== null;
+
+  // ── Admin/Trainer-only state ──────────────────────────────────────────────
+  const [members, setMembers]               = useState<MemberListItem[]>([]);
+  const [selectedId, setSelectedId]         = useState('');
+  const [loadingMembers, setLoadingMembers] = useState(!isMember);
+
+  // ── Member branch: load own plan via getMyPlan ───────────────────────────
+  const loadMemberPlan = useCallback(async () => {
+    setLoadingPlan(true);
+    setPlanData(null);
+    try {
+      const res = await aiService.getMyPlan();
+      const { member, trainer, plan } = res.data ?? {};
+      if (member) { setMemberId(member.id); setMemberName(member.name); }
+      setTrainerName(trainer?.name ?? null);
+      if (plan?.fitness_data) setFitnessProfile(plan.fitness_data);
+      setPlanData(plan as unknown as AIPlanResponse ?? null);
+    } catch (err: unknown) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      if (status !== 404 && status !== 402) toast.error('Failed to load plan');
+    } finally { setLoadingPlan(false); }
+  }, []);
+
+  // ── Admin/Trainer branch: member list → getMemberPlan ────────────────────
   useEffect(() => {
+    if (isMember) { loadMemberPlan(); return; }
     memberService.list()
       .then((res) => {
         const list = ((res.data as MemberListItem[]) ?? []).map((m) => ({
@@ -363,14 +408,14 @@ export default function AIPlans() {
       })
       .catch(() => toast.error('Failed to load members'))
       .finally(() => setLoadingMembers(false));
-  }, [searchParams]);
+  }, [isMember, loadMemberPlan, searchParams]);
 
-  const loadPlan = useCallback(async (memberId: string) => {
-    if (!isValidId(memberId)) return;
+  const loadPlan = useCallback(async (mid: string) => {
+    if (!isValidId(mid)) return;
     setLoadingPlan(true);
     setPlanData(null);
     try {
-      const res = await aiService.getMemberPlan(memberId);
+      const res = await aiService.getMemberPlan(mid);
       setPlanData(res.data ?? null);
       const prof = res.data?.fitness_data;
       if (prof) setFitnessProfile(prof);
@@ -378,25 +423,39 @@ export default function AIPlans() {
     finally { setLoadingPlan(false); }
   }, []);
 
-  const loadHistory = useCallback(async (memberId: string) => {
-    if (!isValidId(memberId)) return;
+  const loadHistory = useCallback(async (mid: string) => {
+    if (!isValidId(mid)) return;
     try {
-      const res = await aiService.getPlanHistory(memberId);
+      const res = await aiService.getPlanHistory(mid);
       setHistory(res.data ?? []);
     } catch { setHistory([]); }
   }, []);
 
   useEffect(() => {
-    if (isValidId(selectedId)) {
-      loadPlan(selectedId);
-      loadHistory(selectedId);
-    } else {
-      setPlanData(null);
-      setHistory([]);
-    }
-  }, [selectedId, loadPlan, loadHistory]);
+    if (isMember) return;
+    if (isValidId(selectedId)) { loadPlan(selectedId); loadHistory(selectedId); }
+    else { setPlanData(null); setHistory([]); }
+  }, [isMember, selectedId, loadPlan, loadHistory]);
 
+  // ── Generate ─────────────────────────────────────────────────────────────
   const handleGenerate = async () => {
+    if (isMember) {
+      if (hasTrainer) return; // guard
+      if (!memberId) { toast.error('Member ID not found. Please refresh.'); return; }
+      setGenerating(true);
+      try {
+        const res = await aiService.generatePlan({ member_id: memberId, fitness_profile: fitnessProfile });
+        setPlanData(res.data ?? null);
+        setExpandedDays(new Set([0]));
+        toast.success('AI plan generated!', { description: `Split: ${res.data?.plan_structured?.split_name || 'Custom'}` });
+        setTimeout(() => planRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 200);
+      } catch (err: unknown) {
+        const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ?? 'Unknown error';
+        toast.error('Failed to generate plan', { description: detail });
+      } finally { setGenerating(false); }
+      return;
+    }
+    // Admin/Trainer path
     if (!isValidId(selectedId)) { toast.error('Select a member first.'); return; }
     setGenerating(true);
     try {
@@ -412,9 +471,12 @@ export default function AIPlans() {
     } finally { setGenerating(false); }
   };
 
+  // ── Export ────────────────────────────────────────────────────────────────
   const handleExport = () => {
     if (!planData?.plan_structured) { toast.error('No plan to export.'); return; }
-    const member = members.find((m) => m.id === selectedId);
+    const displayName = isMember
+      ? (memberName || 'Me')
+      : (members.find((m) => m.id === selectedId)?.name ?? 'Member');
     const rows = planData.plan_structured.days.flatMap((d) => [
       { day: d.day, section: 'Focus', detail: d.focus },
       ...(d.exercises || []).map((e) => ({
@@ -429,20 +491,25 @@ export default function AIPlans() {
       { header: 'Details', key: 'detail' },
     ], {
       title: `AI Personal Training Plan — ${planData.plan_structured.split_name}`,
-      subtitle: `Member: ${member?.name} • Goal: ${planData.goal || 'General Fitness'}`,
+      subtitle: `Member: ${displayName} • Goal: ${planData.goal || 'General Fitness'}`,
       generatedAt: planData.generated_at ? new Date(planData.generated_at) : new Date(),
-      footer: `GymPoint AI Personal Trainer — ${member?.name}`,
-    }, `AI_Plan_${member?.name?.replace(/\s+/g, '_')}`);
+      footer: `GymPoint AI Personal Trainer — ${displayName}`,
+    }, `AI_Plan_${displayName.replace(/\s+/g, '_')}`);
     toast.success('PDF exported!');
   };
 
+  // ── Derived values ────────────────────────────────────────────────────────
   const structured: StructuredPlan | null = planData?.plan_structured ?? null;
-  const selectedMember = members.find((m) => m.id === selectedId);
-  const hasPlan = !loadingPlan && !!structured;
-  const canGenerate = isValidId(selectedId) && !generating && !loadingMembers;
-  const totalCalories = structured ? structured.days.reduce((s, d) => s + (d.estimated_calories || 0), 0) : 0;
+  const selectedMember = isMember
+    ? (memberName ? { name: memberName } : null)
+    : members.find((m) => m.id === selectedId);
+  const hasPlan     = !loadingPlan && !!structured;
+  const canGenerate = isMember
+    ? (!generating && !loadingPlan && !!memberId && !hasTrainer)
+    : (isValidId(selectedId) && !generating && !loadingMembers);
+  const totalCalories  = structured ? structured.days.reduce((s, d) => s + (d.estimated_calories || 0), 0) : 0;
   const totalExercises = structured ? structured.days.reduce((s, d) => s + (d.exercises?.length || 0), 0) : 0;
-  const avgDuration = structured && structured.days.length > 0
+  const avgDuration    = structured && structured.days.length > 0
     ? Math.round(structured.days.reduce((s, d) => s + (d.duration_minutes || 0), 0) / structured.days.length)
     : 0;
 
@@ -535,7 +602,8 @@ export default function AIPlans() {
 
             {/* Action buttons */}
             <div className="flex flex-wrap gap-2 justify-end">
-              {!loadingMembers && members.length > 0 && (
+              {/* Member selector — admin/trainer only */}
+              {!isMember && !loadingMembers && members.length > 0 && (
                 <Select value={selectedId} onValueChange={setSelectedId}>
                   <SelectTrigger className="w-44 bg-white border-[#E5E7EB] text-sm h-9 rounded-xl">
                     <SelectValue placeholder="Select member…" />
@@ -547,7 +615,8 @@ export default function AIPlans() {
                   </SelectContent>
                 </Select>
               )}
-              {isValidId(selectedId) && (
+              {/* Profile toggle — hidden for members with trainer */}
+              {(!isMember ? isValidId(selectedId) : (!hasTrainer && !!memberId)) && (
                 <button
                   onClick={() => setShowProfile(!showProfile)}
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#6B7280] bg-white border border-[#E5E7EB] rounded-xl px-3 h-9 hover:bg-[#F9FAFB] transition-colors"
@@ -574,23 +643,29 @@ export default function AIPlans() {
                   </button>
                 </>
               )}
-              <button
-                onClick={handleGenerate}
-                disabled={!canGenerate}
-                className="inline-flex items-center gap-1.5 text-sm font-semibold text-white bg-[#10B981] rounded-xl px-4 h-9 shadow-[0_4px_14px_-2px_rgba(16,185,129,0.4)] hover:bg-[#059669] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {generating
-                  ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  : <RefreshCw className="w-3.5 h-3.5" />}
-                {hasPlan ? 'Regenerate' : 'Generate Plan'}
-              </button>
+              {/* Generate / Regenerate — hidden for members with trainer */}
+              {(!isMember || !hasTrainer) && (
+                <button
+                  onClick={handleGenerate}
+                  disabled={!canGenerate}
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-white bg-[#10B981] rounded-xl px-4 h-9 shadow-[0_4px_14px_-2px_rgba(16,185,129,0.4)] hover:bg-[#059669] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {generating
+                    ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    : <RefreshCw className="w-3.5 h-3.5" />}
+                  {hasPlan ? 'Regenerate' : 'Generate Plan'}
+                </button>
+              )}
             </div>
           </div>
         </div>
       </div>
 
+      {/* ── Trainer banner (member with trainer) ────────────────────────── */}
+      {isMember && hasTrainer && <TrainerBanner trainerName={trainerName!} />}
+
       {/* ── Fitness Profile Form ─────────────────────────────────────────── */}
-      {showProfile && isValidId(selectedId) && (
+      {showProfile && (!isMember ? isValidId(selectedId) : (!hasTrainer && !!memberId)) && (
         <div className="mb-6">
           <FitnessProfileForm
             profile={fitnessProfile}
@@ -626,16 +701,24 @@ export default function AIPlans() {
         </div>
       )}
 
-      {/* ── Loading: members ─────────────────────────────────────────────── */}
-      {loadingMembers && (
+      {/* ── Loading: members (admin/trainer only) ────────────────────────── */}
+      {!isMember && loadingMembers && (
         <div className="flex items-center justify-center gap-2.5 py-20 text-[#6B7280]">
           <Loader2 className="w-5 h-5 animate-spin text-[#10B981]" />
           <span className="text-sm">Loading members…</span>
         </div>
       )}
 
-      {/* ── Empty: no members ────────────────────────────────────────────── */}
-      {!loadingMembers && members.length === 0 && (
+      {/* ── Loading: plan ────────────────────────────────────────────────── */}
+      {(!isMember ? !loadingMembers : true) && loadingPlan && (
+        <div className="flex items-center justify-center gap-2.5 py-20 text-[#6B7280]">
+          <Loader2 className="w-5 h-5 animate-spin text-[#10B981]" />
+          <span className="text-sm">Loading plan…</span>
+        </div>
+      )}
+
+      {/* ── Empty: no members (admin/trainer only) ───────────────────────── */}
+      {!isMember && !loadingMembers && members.length === 0 && (
         <div className="flex flex-col items-center gap-4 py-24 text-center">
           <div className="w-16 h-16 rounded-[18px] bg-[#F3F4F6] flex items-center justify-center">
             <AlertCircle className="w-8 h-8 text-[#D1D5DB]" />
@@ -647,16 +730,8 @@ export default function AIPlans() {
         </div>
       )}
 
-      {/* ── Loading: plan ────────────────────────────────────────────────── */}
-      {!loadingMembers && loadingPlan && (
-        <div className="flex items-center justify-center gap-2.5 py-20 text-[#6B7280]">
-          <Loader2 className="w-5 h-5 animate-spin text-[#10B981]" />
-          <span className="text-sm">Loading plan…</span>
-        </div>
-      )}
-
-      {/* ── Empty: no plan ───────────────────────────────────────────────── */}
-      {!loadingMembers && !loadingPlan && !hasPlan && isValidId(selectedId) && (
+      {/* ── Empty: no plan (admin/trainer — member selected but no plan) ─── */}
+      {!isMember && !loadingMembers && !loadingPlan && !hasPlan && isValidId(selectedId) && (
         <div className="flex flex-col items-center gap-6 py-24 text-center">
           <div className="w-24 h-24 rounded-[28px] bg-[#10B981] flex items-center justify-center shadow-[0_20px_60px_-10px_rgba(16,185,129,0.4)]">
             <Brain className="w-12 h-12 text-white" />
@@ -683,6 +758,53 @@ export default function AIPlans() {
             >
               <Brain className="w-4 h-4" />Generate Plan
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Empty: no plan (member — no trainer, no plan yet) ────────────── */}
+      {isMember && !loadingPlan && !hasPlan && !hasTrainer && (
+        <div className="flex flex-col items-center gap-6 py-24 text-center">
+          <div className="w-24 h-24 rounded-[28px] bg-[#10B981] flex items-center justify-center shadow-[0_20px_60px_-10px_rgba(16,185,129,0.4)]">
+            <Brain className="w-12 h-12 text-white" />
+          </div>
+          <div className="space-y-2">
+            <p className="font-bold text-xl text-[#111827]" style={{ fontFamily: 'Space Grotesk, sans-serif' }}>
+              No plan yet
+            </p>
+            <p className="text-sm text-[#6B7280] max-w-sm">
+              Fill in the fitness profile for maximum personalisation, then click Generate Plan.
+            </p>
+          </div>
+          <div className="flex gap-3">
+            <button
+              onClick={() => setShowProfile(true)}
+              className="inline-flex items-center gap-2 text-sm font-semibold text-[#6B7280] bg-white border border-[#E5E7EB] rounded-xl px-4 py-2.5 hover:bg-[#F9FAFB] transition-colors"
+            >
+              <User className="w-4 h-4" />Setup Profile
+            </button>
+            <button
+              onClick={handleGenerate}
+              disabled={!canGenerate}
+              className="inline-flex items-center gap-2 text-sm font-semibold text-white bg-[#10B981] rounded-xl px-6 py-2.5 shadow-[0_4px_14px_-2px_rgba(16,185,129,0.4)] hover:bg-[#059669] transition-colors disabled:opacity-50"
+            >
+              <Brain className="w-4 h-4" />Generate Plan
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Empty: no plan (member — trainer assigned, no plan yet) ─────── */}
+      {isMember && !loadingPlan && !hasPlan && hasTrainer && (
+        <div className="flex flex-col items-center gap-4 py-24 text-center">
+          <div className="w-16 h-16 rounded-[18px] bg-[#F3F4F6] flex items-center justify-center">
+            <Brain className="w-8 h-8 text-[#D1D5DB]" />
+          </div>
+          <div>
+            <p className="font-semibold text-[#111827]" style={{ fontFamily: 'Space Grotesk, sans-serif' }}>No plan assigned yet</p>
+            <p className="text-sm text-[#6B7280] mt-1">
+              Your trainer <strong>{trainerName}</strong> hasn't assigned a workout plan yet. Check back later.
+            </p>
           </div>
         </div>
       )}
